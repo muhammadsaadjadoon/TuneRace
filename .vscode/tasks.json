@@ -1,0 +1,6 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Start TuneRace", "type": "shell", "command": "python run.py", "windows": { "command": ".\\start_windows.bat" }, "group": { "kind": "build", "isDefault": true }, "problemMatcher": [] }
+  ]
+}
