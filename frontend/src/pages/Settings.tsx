@@ -1,0 +1,33 @@
+import { useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { api, day } from '../api'
+import { useSession } from '../session'
+import { Avatar, Card, Dialog } from '../parts/ui'
+
+/** Cuts the picture to a square and makes it small, in the browser. */
+async function small(f: File): Promise<string> {
+  const b = await createImageBitmap(f), s = Math.min(b.width, b.height), c = document.createElement('canvas')
+  c.width = c.height = 256
+  c.getContext('2d')!.drawImage(b, (b.width - s) / 2, (b.height - s) / 2, s, s, 0, 0, 256, 256)
+  return c.toDataURL('image/jpeg', 0.88)
+}
+const TABS: [string, string][] = [['profile', 'Profile'], ['password', 'Password'], ['look', 'Appearance'], ['api', 'API key'], ['data', 'Your data']]
+
+export default function Settings() {
+  const { user, setUser, toast, dark, setDark } = useSession(), u = user!, go = useNavigate(), [query, setQuery] = useSearchParams(), tab = query.get('tab') ?? 'profile'
+  const [name, setName] = useState(u.name), [role, setRole] = useState(u.role), [pw, setPw] = useState({ current: '', new: '' }), [key, setKey] = useState(''), [ask, setAsk] = useState(false), [sure, setSure] = useState('')
+  const run = async (work: () => Promise<unknown>, ok: string) => { try { await work(); if (ok) toast(ok) } catch (e) { toast((e as Error).message, true) } }, save = (e: FormEvent) => { e.preventDefault(); run(async () => setUser((await api.profile({ name, role })).user), 'Saved.') }
+  const picture = (f?: File) => f && run(async () => { let a = ''; try { a = await small(f) } catch { throw new Error('This file is not a picture.') } setUser((await api.profile({ avatar: a })).user) }, 'New picture saved.')
+  return (
+    <>
+      <div className="toolbar"><span className="muted grow">{u.guest ? 'You are a guest. Create an account to keep your work longer than 7 days.' : `Member since ${day(u.since)}`}</span>{u.guest && <Link to="/register" className="btn main">Keep my work</Link>}</div>
+      <div className="settings"><nav aria-label="Settings">{TABS.map(([k, s]) => <button key={k} type="button" aria-current={tab === k ? 'page' : undefined} onClick={() => setQuery({ tab: k })}>{s}</button>)}</nav><div>
+        {tab === 'profile' && <Card title="Profile"><form onSubmit={save} className="stack small"><div className="row"><Avatar user={u} size={76} /><label className="btn file">Change picture<input type="file" accept="image/*" onChange={(e) => { picture(e.target.files?.[0]); e.target.value = '' }} /></label>{u.avatar && <button type="button" className="btn" onClick={() => run(async () => setUser((await api.profile({ avatar: '' })).user), 'Picture removed.')}>Remove</button>}</div><div className="fields"><label className="field"><span>Name</span><input value={name} required maxLength={80} onChange={(e) => setName(e.target.value)} /></label><label className="field"><span>Role</span><input value={role} maxLength={80} placeholder="For example: data scientist" onChange={(e) => setRole(e.target.value)} /></label>{!u.guest && <label className="field"><span>Email</span><input value={u.email ?? ''} disabled /></label>}</div><div><button className="btn main">Save changes</button></div></form></Card>}
+        {tab === 'password' && <Card title="Password">{u.guest ? <p className="muted">Guests have no password. <Link to="/register">Create an account</Link> to set one.</p> : <form className="stack small" onSubmit={(e) => { e.preventDefault(); run(async () => { await api.password(pw); setPw({ current: '', new: '' }) }, 'Password changed. Other devices are signed out.') }}><div className="fields"><label className="field"><span>Current password</span><input type="password" autoComplete="current-password" required value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></label><label className="field"><span>New password</span><input type="password" autoComplete="new-password" required minLength={8} value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} /><small>At least 8 characters</small></label></div><div><button className="btn main">Change password</button></div></form>}</Card>}
+        {tab === 'look' && <Card title="Appearance" text="Saved in this browser."><div className="themes" role="group" aria-label="Colours">{([['light', false], ['dark', true]] as const).map(([n, on]) => <button key={n} type="button" aria-pressed={dark === on} onClick={() => setDark(on)}><span className={`theme-pic ${n}`}><i /><i /><i /></span>{n === 'light' ? 'Light' : 'Dark'}</button>)}</div></Card>}
+        {tab === 'api' && <Card title="API key" text="Other programs use this key to send rows to your winners."><div className="stack small">{key ? <><p className="alert calm">Copy the key now. It is not shown again.</p><pre tabIndex={0}>{key}</pre></> : <p>{u.key ? <>Your key ends with <b>{u.key}</b>. A new key replaces it.</> : 'You have no key yet.'}</p>}<div className="row">{key && <button type="button" className="btn main" onClick={() => { navigator.clipboard?.writeText(key).then(() => toast('Copied.'), () => toast('Copying is blocked. Select the key instead.', true)) }}>Copy key</button>}<button type="button" className={`btn ${key ? '' : 'main'}`} onClick={() => run(async () => { const r = await api.key(); setKey(r.key); setUser(r.user) }, '')}>{u.key ? 'Make a new key' : 'Create a key'}</button>{u.key && <button type="button" className="btn" onClick={() => run(async () => { setUser((await api.dropKey()).user); setKey('') }, 'The key no longer works.')}>Remove key</button>}</div></div></Card>}
+        {tab === 'data' && <Card title="Your data" text="Everything is stored on this computer, in the folder backend/storage. Nothing is sent anywhere."><div><button type="button" className="btn danger" onClick={() => setAsk(true)}>Delete account and data</button></div></Card>}</div></div>
+      {ask && <Dialog title="Delete your account?" onClose={() => setAsk(false)}><form onSubmit={(e) => { e.preventDefault(); run(async () => { await api.remove(sure); setUser(null); go('/login') }, 'Your account and all files are gone.') }}><p>All races, files and scored rows will be deleted. This cannot be undone.</p>{!u.guest && <label className="field"><span>Password</span><input type="password" autoComplete="current-password" required value={sure} onChange={(e) => setSure(e.target.value)} /></label>}<div className="row"><button className="btn danger">Delete everything</button><button type="button" className="btn" onClick={() => setAsk(false)}>Keep it</button></div></form></Dialog>}
+    </>
+  )
+}
